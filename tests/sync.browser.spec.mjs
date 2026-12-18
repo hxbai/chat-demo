@@ -418,6 +418,9 @@ test('Model and effort selections persist, reach the API, and stay attached to c
     await expect(picker).toContainText('Max')
     await send('Test maximum effort', 1)
     expect(requests[0].model).toBe('deepseek-v4-pro')
+    expect.soft(requests[0].tools).toBeUndefined()
+    expect.soft(requests[0].title).toBeUndefined()
+    expect.soft((await records(f.client))[0].summary.title).toBe('Test maximum effort')
     expect(requests[0].safety_check).toEqual({ level: 'low' })
     expect(requests[0].output_config).toEqual({ effort: 'max' })
     expect(requests[0].thinking).toEqual({ type: 'enabled' })
@@ -428,9 +431,12 @@ test('Model and effort selections persist, reach the API, and stay attached to c
     await expect.poll(() => requests.length).toBe(2)
     await expect(picker).toBeEnabled()
     expect(requests[1].model).toBe('deepseek-v4-pro')
+    expect.soft(requests[1].tools).toBeUndefined()
+    expect.soft(requests[1].title).toBeUndefined()
     expect(requests[1].output_config).toEqual({ effort: 'max' })
     await send('Now use low effort', 3)
     expect(requests[2].model).toBe('deepseek-flash')
+    expect(requests[2].tools.map((tool) => tool.type)).toEqual(['deepseek_read_url'])
     expect(requests[2].output_config).toEqual({ effort: 'low' })
     await choose('Effort', 'Off')
     await send('No reasoning', 4)
@@ -452,6 +458,281 @@ test('Model and effort selections persist, reach the API, and stay attached to c
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(390)
     await page.keyboard.press('Escape')
     await expect(menu).not.toBeVisible()
+  } finally {
+    await context.close()
+    await f.close()
+  }
+})
+
+test('Switching from Flash to Pro preserves text without replaying Flash tools', async ({
+  browser,
+}) => {
+  const f = await fixture()
+  const context = await browser.newContext()
+  try {
+    const requests = []
+    const url = 'https://example.org/'
+    const readLink = [
+      {
+        type: 'server_tool_use',
+        name: 'deepseek_read_url',
+        kind: 'read_link',
+        id: 'read1',
+        input: { action: 'read_link', url },
+        caller: { type: 'direct' },
+      },
+      {
+        type: 'web_fetch_tool_result',
+        kind: 'read_link',
+        tool_use_id: 'read1',
+        signature: 'signed-page',
+        content: {
+          type: 'web_fetch_result',
+          url,
+          published_at: null,
+          content: {
+            type: 'document',
+            title: 'Example',
+            source: { type: 'text', media_type: 'text/plain', data: '' },
+          },
+        },
+      },
+    ]
+    const search = [
+      {
+        type: 'server_tool_use',
+        name: 'web_search',
+        id: 'search1',
+        input: { query: 'example' },
+        caller: { type: 'direct' },
+      },
+      {
+        type: 'web_search_tool_result',
+        tool_use_id: 'search1',
+        content: [
+          {
+            type: 'web_search_result',
+            url,
+            title: 'Example site',
+            encrypted_content: 'opaque',
+            page_age: null,
+          },
+          {
+            type: 'web_search_result',
+            url: 'mailto:example@example.org',
+            title: 'Not a web page',
+            encrypted_content: 'opaque',
+            page_age: null,
+          },
+        ],
+      },
+    ]
+    await context.route('https://api.deepseek.com/anthropic/v1/messages', async (route) => {
+      const request = route.request().postDataJSON()
+      requests.push(request)
+      const n = requests.length
+      const blocks = [
+        ...(n === 1 ? readLink : n === 2 ? search : []),
+        { type: 'text', text: `Answer ${n}` },
+      ]
+      const events = [
+        { type: 'message_start', message: { id: `reply-${n}`, model: request.model } },
+        ...blocks.flatMap((content_block, index) => [
+          { type: 'content_block_start', index, content_block },
+          { type: 'content_block_stop', index },
+        ]),
+        {
+          type: 'message_delta',
+          delta: { stop_reason: 'end_turn', ...(n === 1 ? { title: 'Link chat' } : {}) },
+        },
+        { type: 'message_stop' },
+      ]
+      await route.fulfill({
+        contentType: 'text/event-stream',
+        headers: { 'access-control-allow-origin': '*' },
+        body: events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''),
+      })
+    })
+    const page = await signIn(context, f.url)
+    const picker = page.getByRole('button', { name: 'Model and reasoning', exact: true })
+    const chooseModel = async (name) => {
+      await picker.click()
+      await page.getByRole('menuitem', { name: /^Model/ }).click()
+      await page.getByRole('menuitemradio', { name }).click()
+    }
+    const send = async (text, n) => {
+      await page.getByRole('textbox', { name: 'Enter a message' }).fill(text)
+      await page.getByRole('button', { name: 'Send', exact: true }).click()
+      await expect(page.getByText(`Answer ${n}`, { exact: true })).toBeVisible()
+      await expect(picker).toBeEnabled()
+      return requests[n - 1]
+    }
+    const flash = await send(`Read ${url}`, 1)
+    expect(flash.title).toEqual({ enabled: true })
+    expect(flash.tools.map((tool) => tool.type)).toEqual(['deepseek_read_url'])
+
+    await chooseModel(/^DeepSeek V4 Pro/)
+    const toggle = page.getByRole('button', { name: 'Search', exact: true })
+    await toggle.click()
+    const pro = await send('Check with search', 2)
+    expect(pro.model).toBe('deepseek-v4-pro')
+    expect.soft(pro.tools).toEqual([{ type: 'web_search_20250305', name: 'web_search' }])
+    expect
+      .soft(pro.messages.find((m) => m.role === 'assistant').content)
+      .toEqual([{ type: 'text', text: 'Answer 1' }])
+    await expect.soft(page.getByText('1 web page', { exact: true })).toBeVisible()
+    await toggle.click()
+    const offline = await send('Use only the conversation', 3)
+    expect.soft(offline.tools).toBeUndefined()
+    expect.soft(JSON.stringify(offline.messages)).not.toContain('signed-page')
+    await chooseModel(/^DeepSeek Flash/)
+    await toggle.click()
+    const back = await send('Read again', 4)
+    expect(back.tools.map((tool) => tool.type)).toEqual([
+      'deepseek_read_url',
+      'deepseek_web_search',
+    ])
+    expect(back.messages.find((m) => m.role === 'assistant').content).toContainEqual(readLink[1])
+    expect((await records(f.client))[0].summary.title).toBe('Link chat')
+  } finally {
+    await context.close()
+    await f.close()
+  }
+})
+
+test('Thoughts start collapsed and opening a long thought keeps its heading in view', async ({
+  browser,
+}) => {
+  const f = await fixture()
+  const context = await browser.newContext()
+  try {
+    const chat = session()
+    const reply = chat.messages[2]
+    reply.thinking = true
+    reply.blocks.unshift({
+      type: 'thinking',
+      thinking: 'First step\n\n' + 'One more step.\n\n'.repeat(60),
+      elapsedSeconds: 7,
+    })
+    await f.client.send('/api/ds-chat/save', {
+      method: 'POST',
+      body: { session: chat, revision: 0 },
+    })
+    const page = await signIn(context, f.url)
+    await page.getByText(chat.title, { exact: true }).click()
+    await expect(page.getByText('Alternate answer', { exact: true })).toBeVisible()
+    const thought = page.getByText('First step', { exact: true })
+    const toggle = page.getByRole('button', { name: 'Thought for 7 seconds' })
+    await expect(thought).toBeHidden()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await toggle.click()
+    await expect(thought).toBeInViewport()
+    await expect(toggle).toBeInViewport()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await toggle.press('Enter')
+    await expect(thought).toBeHidden()
+    await expect(page.getByText('Alternate answer', { exact: true })).toBeInViewport()
+  } finally {
+    await context.close()
+    await f.close()
+  }
+})
+
+test('Question navigation jumps within the visible branch on desktop and mobile', async ({
+  browser,
+}) => {
+  const f = await fixture()
+  const context = await browser.newContext()
+  try {
+    const chat = session()
+    chat.messages[1].selectedChildId = 'other'
+    chat.messages.push({
+      id: 'other',
+      parentId: 'a1',
+      role: 'user',
+      content: 'Hidden question',
+      files: [],
+      createdAt: 4,
+    })
+    let previous = chat.messages[2]
+    for (let i = 2; i <= 18; i++) {
+      previous.selectedChildId = `q${i}`
+      const question = {
+        id: `q${i}`,
+        parentId: previous.id,
+        selectedChildId: `answer${i}`,
+        role: 'user',
+        content: `Question ${i}`,
+        files: [],
+        createdAt: i * 2,
+      }
+      if (i === 5) {
+        question.content = ''
+        question.files = [
+          {
+            id: 'pdf',
+            name: 'Notes.pdf',
+            serverId: null,
+            size: 10,
+            isImage: false,
+            mimeType: 'application/pdf',
+          },
+        ]
+      }
+      previous = {
+        id: question.selectedChildId,
+        parentId: question.id,
+        role: 'assistant',
+        status: 'done',
+        blocks: [{ type: 'text', text: `Response ${i}` }],
+        createdAt: i * 2 + 1,
+      }
+      chat.messages.push(question, previous)
+    }
+    await f.client.send('/api/ds-chat/save', {
+      method: 'POST',
+      body: { session: chat, revision: 0 },
+    })
+    const page = await signIn(context, f.url)
+    await page.getByText(chat.title, { exact: true }).click()
+    const trigger = page.getByRole('button', { name: 'Questions', exact: true })
+    const nav = page.getByRole('navigation', { name: 'Questions' })
+    const latest = page.getByText('Response 18', { exact: true })
+    const first = page.getByText('Preserve branches', { exact: true })
+    await expect(latest).toBeInViewport()
+    await expect(first).not.toBeInViewport()
+    for (const width of [1200, 390]) {
+      await page.setViewportSize({ width, height: 760 })
+      await expect(trigger).toBeVisible()
+      await trigger.click()
+      await expect(nav).toBeInViewport({ ratio: 1 })
+      await expect(nav.getByText('Hidden question')).toHaveCount(0)
+      await expect(nav.getByRole('button', { name: /Notes.pdf/ })).toBeVisible()
+      const filter = nav.getByRole('searchbox')
+      await filter.fill('question 4')
+      await expect(nav.getByRole('button', { name: /Preserve branches/ })).toHaveCount(0)
+      await nav.getByRole('button', { name: /Question 4/ }).click()
+      await expect(nav).toBeHidden()
+      await expect(page.getByText('Question 4', { exact: true })).toBeInViewport()
+      await expect(latest).not.toBeInViewport()
+      await trigger.click()
+      await nav.getByRole('button', { name: /Preserve branches/ }).click()
+      await expect(first).toBeInViewport()
+      await trigger.click()
+      await page.keyboard.press('Escape')
+      await expect(nav).toBeHidden()
+      await expect(first).toBeInViewport()
+      await trigger.click()
+      await nav.getByRole('button', { name: 'Back to latest' }).click()
+      await expect(latest).toBeInViewport()
+    }
+    await page.setViewportSize({ width: 1200, height: 760 })
+    await trigger.click()
+    await nav.getByRole('button', { name: /Preserve branches/ }).click()
+    await page.getByRole('button', { name: 'Previous version' }).click()
+    await trigger.click()
+    await expect(nav.getByRole('button', { name: /Hidden question/ })).toBeVisible()
+    await expect(nav.getByRole('button', { name: /Question 4/ })).toHaveCount(0)
   } finally {
     await context.close()
     await f.close()

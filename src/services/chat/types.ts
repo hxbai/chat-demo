@@ -63,7 +63,7 @@ export type TextPart = {
   isTemplate?: boolean
 }
 
-/** 服务端工具调用与结果块按协议原样保存；历史请求只回传 read_link 调用与结果 */
+/** 工具块用于显示搜索来源。只有 Flash 请求会回传 read_link 调用与结果。 */
 export type ReplyBlock = ThinkingPart | TextPart | ServerToolBlock
 
 /**
@@ -81,7 +81,7 @@ export type AssistantMessage = MessageBranch & {
   /** 请求时是否开启深度思考 */
   thinking?: boolean
   reasoningEffort?: ReasoningEffort
-  /** 请求时是否声明 deepseek_web_search；关闭时仍声明 deepseek_read_url */
+  /** 请求时是否启用当前模型的搜索工具。Flash 关闭搜索后仍可阅读链接。 */
   search?: boolean
   /** 本轮请求的系统信息快照；各回答版本独立保存，续写沿用。历史消息中缺省的快照保持为空。 */
   latestReminder?: string

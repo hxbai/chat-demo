@@ -48,8 +48,11 @@ const FILE_RETRY_LIMIT = 2
 /** 退避基数，第 n 次重试等待 2^n 倍；连续失败达到上限就放弃，把原始报错展示出来 */
 const FILE_RETRY_BASE_DELAY = 1000
 
-/** 阅读链接始终开启，智能搜索开关控制是否另行声明搜索工具（含边想边搜）。 */
-const serverTools = (search: boolean): CreateMessageRequest['tools'] => {
+/** Pro 只用 Messages 的标准搜索工具。Flash 关闭搜索时仍保留阅读链接。 */
+const serverTools = (model: ChatModel, search: boolean): CreateMessageRequest['tools'] => {
+  if (model === 'deepseek-v4-pro') {
+    return search ? [{ type: 'web_search_20250305', name: 'web_search' }] : undefined
+  }
   const tools: CreateMessageRequest['tools'] = [
     { type: 'deepseek_read_url', name: 'deepseek_read_url' },
   ]
@@ -61,6 +64,12 @@ const serverTools = (search: boolean): CreateMessageRequest['tools'] => {
 
 /** 允许自动补标题的请求；手动重命名后取消本轮标题写入，包含主动清空标题的情况。 */
 const titleRequests = new Set<AbortController>()
+
+/** Pro 不支持 title 扩展。取提问开头或附件名作为标题，不额外调用模型。 */
+const localTitle = ({ content, files }: UserMessage) => {
+  const text = content.trim() || files[0]?.name || ''
+  return text.replace(/\s+/g, ' ').match(/^.{1,32}/u)?.[0] ?? ''
+}
 
 type ChatState = {
   projects: Project[]
@@ -263,7 +272,7 @@ export const bindChatPersistence = () => {
   }
 }
 
-/** 按当前开关创建回复：深度思考对应 thinking，智能搜索控制 deepseek_web_search。 */
+/** 保存本轮使用的模型、思考和智能搜索设置，续写时沿用。 */
 const createReply = (): AssistantMessage => {
   const { thinking, search, model, reasoningEffort } = useSettings.getState()
   return {
@@ -1057,6 +1066,7 @@ const waitForRetry = (attempt: number, signal: AbortSignal) =>
  * 服务端判定 file_id 失效时重新补传后重发，退避重试且次数有上限，超过则按原始报错收尾。
  */
 const streamReply = async (sessionId: string, initial: AssistantMessage, request: Request) => {
+  const model = initial.model ?? MODEL
   const controller = new AbortController()
   if (!getSession(sessionId)?.title) {
     titleRequests.add(controller)
@@ -1090,15 +1100,13 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         reply = { ...reply, latestReminder }
         updateReply(sessionId, reply)
         persist(sessionId)
-        const messages = toRequestMessages(
-          prepared.history,
-          prepared.question,
-          prepared.prefix,
-          initial.thinking ?? false,
-          latestReminder
-        )
+        const messages = toRequestMessages(prepared.history, prepared.question, prepared.prefix, {
+          model,
+          thinking: initial.thinking,
+          latestReminder,
+        })
         if (
-          initial.model === 'deepseek-v4-pro' &&
+          model === 'deepseek-v4-pro' &&
           messages.some(
             (message) =>
               message.role === 'user' &&
@@ -1111,7 +1119,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         const events = streamMessage(
           useSettings.getState().apiKey ?? '',
           {
-            model: initial.model ?? MODEL,
+            model,
             system: SYSTEM_PROMPT,
             messages,
             thinking: { type: initial.thinking ? 'enabled' : 'disabled' },
@@ -1119,8 +1127,10 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
               ? { output_config: { effort: initial.reasoningEffort ?? 'high' } }
               : {}),
             safety_check: SAFETY_CHECK,
-            tools: serverTools(initial.search ?? false),
-            ...(titleRequests.has(controller) ? { title: { enabled: true } } : {}),
+            tools: serverTools(model, initial.search ?? false),
+            ...(model === 'deepseek-flash' && titleRequests.has(controller)
+              ? { title: { enabled: true } }
+              : {}),
           },
           controller.signal
         )
@@ -1130,14 +1140,20 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
           if (
             event.type === 'message_delta' &&
             (event.delta.stop_reason === 'end_turn' || event.delta.stop_reason === 'max_tokens') &&
-            event.delta.title?.trim() &&
             titleRequests.has(controller) &&
             !controller.signal.aborted &&
             !get().importingHistory
           ) {
-            const title = event.delta.title.trim()
-            updateSession(sessionId, (session) => (session.title ? session : { ...session, title }))
-            titleRequests.delete(controller)
+            const title =
+              model === 'deepseek-v4-pro'
+                ? localTitle(prepared.question)
+                : event.delta.title?.trim()
+            if (title) {
+              updateSession(sessionId, (session) =>
+                session.title ? session : { ...session, title }
+              )
+              titleRequests.delete(controller)
+            }
           }
           reply = applyEvent(reply, event, Date.now(), blockIndexes)
           if (document.visibilityState === 'hidden') {

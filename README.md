@@ -60,11 +60,15 @@ These preferences are saved per device. Every reply stores its model and effort 
 
 The Anthropic-compatible endpoint accepts effort through `output_config.effort` when thinking is enabled. The picker exposes the distinct supported values rather than aliases. V4 Pro does not accept image input: the menu indicates this limitation, and incompatible image requests show an explanation before inference is sent. Select Flash and regenerate for image conversations.
 
-References: [DeepSeek Messages API](https://api-docs.deepseek.com/api/create-message/) and [thinking-mode controls](https://api-docs.deepseek.com/guides/thinking_mode/).
+Flash can read links even with Search off. With Search on, Flash also uses [DeepSeek web tools](https://api-docs.deepseek.com/guides/web_tools/) to search. Pro uses [Messages web search](https://api-docs.deepseek.com/guides/anthropic_api/) only when Search is on. Pro skips automatic URL reading and server-generated titles. Its titles use up to 32 characters from the question or attachment name. Switching to Pro keeps the conversation text and leaves Flash's link results in the saved chat.
+
+See the [DeepSeek Messages API](https://api-docs.deepseek.com/api/create-message/) and [thinking-mode controls](https://api-docs.deepseek.com/guides/thinking_mode/).
 
 Requests use `safety_check: { level: "low" }`, DeepSeek's default content checks, rather than the upstream demo's optional additional `high` review. This can reduce additional-review refusals, but the provider may still refuse requests, including web-tool requests. The app continues to honor refusal responses and does not recover or display refused answer text.
 
 ## History behavior
+
+Thoughts start collapsed. Select the thinking status or duration to expand them. From the second question on, open **Questions** in the top right to search the current branch and jump to a question. On phones, tap the list icon with the question count. Choose **Back to latest** to follow new responses again.
 
 Use **Fork from here** beneath a completed or stopped reply to open a separate conversation in the same folder. The fork includes the visible conversation through that reply and its attachments.
 

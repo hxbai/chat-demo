@@ -64,9 +64,9 @@ const toolFragment = (tool: ServerToolUseBlock, result: ReplyBlock | undefined):
                 {
                   url: item.url,
                   title: item.title,
-                  snippet: item.snippet,
+                  snippet: item.snippet ?? '',
                   published_at: isoOrNull(item.page_age),
-                  site_name: item.site_name,
+                  site_name: item.site_name ?? null,
                   site_icon: item.site_icon ?? null,
                 },
               ]

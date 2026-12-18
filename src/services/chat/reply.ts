@@ -1,5 +1,6 @@
 import type {
   AssistantBlockParam,
+  ChatModel,
   FileBlockParam,
   MessageParam,
   MessageStreamEvent,
@@ -217,11 +218,12 @@ const toUserParam = ({ content, files }: UserMessage): MessageParam => {
  * - 历史思考及其签名不回传；开启思考时续写只保留本轮非空白思考及其签名；
  * - 文本块去掉 citations（服务端忽略）。相邻文本直接拼接，被思考或工具隔开的文本用空行连接；
  *   省略历史思考后仍保留其前后正文的空行；
- * - 工具调用和结果只保留 kind 为 read_link 的块，其他历史工具块不回传；
+ * - 只有 Flash 可以回传 kind 为 read_link 的调用与结果，Pro 只接收历史正文；
  * - 阅读链接结果原样回传，保留 signature：服务端解密后将页面拼回该轮提问末尾；
  */
 const toAssistantParam = (
   { blocks }: AssistantMessage,
+  model: ChatModel,
   prefix = false,
   thinking = false
 ): Extract<MessageParam, { role: 'assistant' }> => {
@@ -262,6 +264,8 @@ const toAssistantParam = (
       // 续写保留本轮思考，历史轮次的思考省略。
       const { type, thinking, signature } = block
       content.push({ type, thinking, signature: signature ?? '' })
+    } else if (model === 'deepseek-v4-pro') {
+      continue
     } else if (
       block.type === 'server_tool_use' &&
       block.kind === 'read_link' &&
@@ -303,9 +307,12 @@ export const getContextRounds = (history: Message[]): [UserMessage, AssistantMes
 export const toRequestMessages = (
   history: Message[],
   question: UserMessage,
-  prefix?: AssistantMessage,
-  thinking = prefix?.thinking ?? false,
-  latestReminder?: string
+  prefix: AssistantMessage | undefined,
+  {
+    model,
+    thinking,
+    latestReminder,
+  }: { model: ChatModel; thinking?: boolean; latestReminder?: string }
 ): MessageParam[] => {
   const messages: MessageParam[] = []
   let previousReminder: string | undefined
@@ -322,12 +329,12 @@ export const toRequestMessages = (
       continue
     }
     appendReminder(reply.latestReminder)
-    messages.push(toUserParam(user), toAssistantParam(reply))
+    messages.push(toUserParam(user), toAssistantParam(reply, model))
   }
   appendReminder(latestReminder)
   messages.push(toUserParam(question))
   if (prefix?.prefix) {
-    const assistant = toAssistantParam(prefix, true, thinking)
+    const assistant = toAssistantParam(prefix, model, true, thinking)
     // 没有非空白正文或有效思考时直接重发原问题，避免服务端拒绝空 Prefill。
     if (
       assistant.content.some(

@@ -3,6 +3,12 @@
   flex-direction: column;
   align-items: flex-end;
   padding-bottom: 16px;
+  outline: none;
+
+  &:focus-visible > :is(.bubble, .files, .editor) {
+    outline: 2px solid var(--dsw-alias-brand-primary);
+    outline-offset: 3px;
+  }
 
   &.isFirst {
     padding-top: 34px;

@@ -9,7 +9,8 @@ import { selectMessageVersion } from '../../services/chat/store.js'
 import type { Session } from '../../services/chat/types.js'
 import { closeSearchPanel } from '../search/searchPanelState.js'
 import { AssistantMessage } from './AssistantMessage.js'
-import { ScrollToBottomContext } from './scrollContext.js'
+import { QuestionNav } from './QuestionNav.js'
+import { MessageScrollContext } from './scrollContext.js'
 import { UserMessage } from './UserMessage.js'
 import type { Message } from '../../services/chat/types.js'
 
@@ -36,10 +37,12 @@ const EMPTY_VERSIONS: MessageVersions = { ids: [], index: -1 }
 export const MessageList = ({
   session,
   streaming,
+  renderHeader,
   footer,
 }: {
   session: Session
   streaming: boolean
+  renderHeader: (navigation: React.ReactNode) => React.ReactNode
   footer: React.ReactNode
 }) => {
   const isMobile = useIsMobile()
@@ -67,6 +70,37 @@ export const MessageList = ({
       scrollTopRef.current = el.scrollTop
     }
   }, [])
+  const scrollActions = useMemo(
+    () => ({
+      scrollToBottom,
+      pauseFollowing: () => {
+        stickyRef.current = false
+      },
+    }),
+    [scrollToBottom]
+  )
+
+  const jumpTo = useCallback(
+    (id: string | null) => {
+      if (id === null) {
+        stickyRef.current = true
+        scrollToBottom()
+        return
+      }
+      const scroll = scrollRef.current
+      const target = contentRef.current?.querySelector<HTMLElement>(
+        `[data-question-id="${CSS.escape(id)}"]`
+      )
+      if (scroll && target) {
+        scrollActions.pauseFollowing()
+        scroll.scrollTop +=
+          target.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 16
+        scrollTopRef.current = scroll.scrollTop
+        target.focus({ preventScroll: true })
+      }
+    },
+    [scrollActions, scrollToBottom]
+  )
 
   // 内容、键盘和输入框高度变化时，继续遵循当前跟随状态。
   useLayoutEffect(() => {
@@ -142,7 +176,14 @@ export const MessageList = ({
   const lastIndex = messages.length - 1
   const uploadRetryId = getUploadRetryId(messages, streaming)
   return (
-    <ScrollToBottomContext.Provider value={scrollToBottom}>
+    <MessageScrollContext.Provider value={scrollActions}>
+      {renderHeader(
+        <QuestionNav
+          key={session.id}
+          questions={messages.filter((message) => message.role === 'user')}
+          onJump={jumpTo}
+        />
+      )}
       <div ref={isMobile ? undefined : scrollRef} className={styles.container}>
         <div ref={isMobile ? scrollRef : undefined} className={styles.scroll}>
           <div ref={contentRef} className={styles.column}>
@@ -176,6 +217,6 @@ export const MessageList = ({
         </div>
         {footer}
       </div>
-    </ScrollToBottomContext.Provider>
+    </MessageScrollContext.Provider>
   )
 }

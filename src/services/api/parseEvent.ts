@@ -1,3 +1,4 @@
+import { isWebUrl } from '../../utils/url.js'
 import type {
   ContentBlockDelta,
   MessageStreamEvent,
@@ -16,7 +17,7 @@ const isIndex = (value: unknown) => Number.isSafeInteger(value) && (value as num
 const isCitation = (value: unknown): value is TextCitation =>
   isRecord(value) &&
   value.type === 'web_search_result_location' &&
-  isString(value.url) &&
+  isWebUrl(value.url) &&
   isNullableString(value.title)
 
 /** 只检查消费内容所需的字段，签名及服务端附带的信息保持原样。 */
@@ -49,6 +50,20 @@ const readBlock = (value: unknown): OutputBlockStart | null => {
       } as OutputBlockStart
     case 'server_tool_use': {
       const input = value.input
+      // Messages 的标准搜索使用单个 query，没有 Flash 的 action、queries 和 kind。
+      if (value.name === 'web_search') {
+        if (!isString(value.id) || !isRecord(input) || !isOptionalString(input.query)) {
+          return null
+        }
+        return {
+          type: 'server_tool_use',
+          id: value.id,
+          name: 'web_search',
+          kind: 'search',
+          caller: { type: 'direct' },
+          input: { action: 'search', queries: input.query ? [input.query] : [] },
+        }
+      }
       if (
         !isString(value.id) ||
         !['search', 'deep_search', 'read_link', 'image_search', 'deep_image_search'].includes(
@@ -81,18 +96,18 @@ const readBlock = (value: unknown): OutputBlockStart | null => {
       }
       break
     }
-    case 'web_search_tool_result':
+    case 'web_search_tool_result': {
+      const kind = value.kind ?? 'search'
       if (
         !isString(value.tool_use_id) ||
-        !['search', 'deep_search', 'image_search', 'deep_image_search'].includes(
-          value.kind as string
-        ) ||
+        !['search', 'deep_search', 'image_search', 'deep_image_search'].includes(kind as string) ||
         !Array.isArray(value.content)
       ) {
         return null
       }
       return {
         ...value,
+        kind,
         content: value.content.filter((item) => {
           if (!isRecord(item)) {
             return false
@@ -102,7 +117,7 @@ const readBlock = (value: unknown): OutputBlockStart | null => {
           }
           return (
             item.type === 'web_search_result' &&
-            isString(item.url) &&
+            isWebUrl(item.url) &&
             isString(item.title) &&
             isNullableString(item.snippet) &&
             isNullableString(item.site_name) &&
@@ -111,6 +126,7 @@ const readBlock = (value: unknown): OutputBlockStart | null => {
           )
         }),
       } as OutputBlockStart
+    }
     case 'web_fetch_tool_result': {
       const content = value.content
       if (

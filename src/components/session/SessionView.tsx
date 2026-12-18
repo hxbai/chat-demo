@@ -22,18 +22,21 @@ export const SessionView = ({
   const title = session.title || t('untitledChat')
   return (
     <div className={styles.view}>
-      {isMobile ? (
-        <MobileHeader title={title} />
-      ) : (
-        <div className={styles.header}>
-          <div className={clsx(styles.title, siderCollapsed && styles.withCollapsedSider)}>
-            {title}
-          </div>
-        </div>
-      )}
       <MessageList
         session={session}
         streaming={streaming}
+        renderHeader={(navigation) =>
+          isMobile ? (
+            <MobileHeader title={title}>{navigation}</MobileHeader>
+          ) : (
+            <div className={styles.header}>
+              <div className={clsx(styles.title, siderCollapsed && styles.withCollapsedSider)}>
+                {title}
+              </div>
+              {navigation}
+            </div>
+          )
+        }
         footer={
           <div className={styles.inputContainer}>
             <ChatInput sessionId={session.id} />
