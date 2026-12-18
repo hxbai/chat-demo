@@ -64,7 +64,7 @@ Flash can read links even with Search off. With Search on, Flash also uses [Deep
 
 See the [DeepSeek Messages API](https://api-docs.deepseek.com/api/create-message/) and [thinking-mode controls](https://api-docs.deepseek.com/guides/thinking_mode/).
 
-Requests use `safety_check: { level: "low" }`, DeepSeek's default content checks, rather than the upstream demo's optional additional `high` review. This can reduce additional-review refusals, but the provider may still refuse requests, including web-tool requests. The app continues to honor refusal responses and does not recover or display refused answer text.
+Only Flash receives `latest_reminder` messages with date, location and language information. Pro omits these messages even when continuing a chat that started with Flash. Both models use DeepSeek's [default content checks](https://api-docs.deepseek.com/api/create-message/). Flash explicitly sets `safety_check.level` to `low` and Pro uses the equivalent server default. The app honors refusal responses from both models.
 
 ## History behavior
 

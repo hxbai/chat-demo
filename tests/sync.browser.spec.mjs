@@ -418,10 +418,12 @@ test('Model and effort selections persist, reach the API, and stay attached to c
     await expect(picker).toContainText('Max')
     await send('Test maximum effort', 1)
     expect(requests[0].model).toBe('deepseek-v4-pro')
+    expect.soft(requests[0].messages).toEqual([{ role: 'user', content: 'Test maximum effort' }])
+    expect.soft((await records(f.client))[0].payload.messages.at(-1).latestReminder).toBeUndefined()
     expect.soft(requests[0].tools).toBeUndefined()
     expect.soft(requests[0].title).toBeUndefined()
     expect.soft((await records(f.client))[0].summary.title).toBe('Test maximum effort')
-    expect(requests[0].safety_check).toEqual({ level: 'low' })
+    expect.soft(requests[0].safety_check).toBeUndefined()
     expect(requests[0].output_config).toEqual({ effort: 'max' })
     expect(requests[0].thinking).toEqual({ type: 'enabled' })
     expect((await records(f.client))[0].payload.messages.at(-1).reasoningEffort).toBe('max')
@@ -431,11 +433,14 @@ test('Model and effort selections persist, reach the API, and stay attached to c
     await expect.poll(() => requests.length).toBe(2)
     await expect(picker).toBeEnabled()
     expect(requests[1].model).toBe('deepseek-v4-pro')
+    expect.soft(requests[1].messages.map((message) => message.role)).toEqual(['user', 'assistant'])
     expect.soft(requests[1].tools).toBeUndefined()
     expect.soft(requests[1].title).toBeUndefined()
     expect(requests[1].output_config).toEqual({ effort: 'max' })
     await send('Now use low effort', 3)
     expect(requests[2].model).toBe('deepseek-flash')
+    expect(requests[2].safety_check).toEqual({ level: 'low' })
+    expect.soft(requests[2].messages.at(-2).role).toBe('latest_reminder')
     expect(requests[2].tools.map((tool) => tool.type)).toEqual(['deepseek_read_url'])
     expect(requests[2].output_config).toEqual({ effort: 'low' })
     await choose('Effort', 'Off')
@@ -568,6 +573,7 @@ test('Switching from Flash to Pro preserves text without replaying Flash tools',
       return requests[n - 1]
     }
     const flash = await send(`Read ${url}`, 1)
+    expect(flash.messages.map((message) => message.role)).toEqual(['latest_reminder', 'user'])
     expect(flash.title).toEqual({ enabled: true })
     expect(flash.tools.map((tool) => tool.type)).toEqual(['deepseek_read_url'])
 
@@ -576,6 +582,7 @@ test('Switching from Flash to Pro preserves text without replaying Flash tools',
     await toggle.click()
     const pro = await send('Check with search', 2)
     expect(pro.model).toBe('deepseek-v4-pro')
+    expect.soft(pro.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'user'])
     expect.soft(pro.tools).toEqual([{ type: 'web_search_20250305', name: 'web_search' }])
     expect
       .soft(pro.messages.find((m) => m.role === 'assistant').content)
@@ -583,11 +590,15 @@ test('Switching from Flash to Pro preserves text without replaying Flash tools',
     await expect.soft(page.getByText('1 web page', { exact: true })).toBeVisible()
     await toggle.click()
     const offline = await send('Use only the conversation', 3)
+    expect
+      .soft(offline.messages.map((message) => message.role))
+      .toEqual(['user', 'assistant', 'user', 'assistant', 'user'])
     expect.soft(offline.tools).toBeUndefined()
     expect.soft(JSON.stringify(offline.messages)).not.toContain('signed-page')
     await chooseModel(/^DeepSeek Flash/)
     await toggle.click()
     const back = await send('Read again', 4)
+    expect(back.messages[0]).toEqual(flash.messages[0])
     expect(back.tools.map((tool) => tool.type)).toEqual([
       'deepseek_read_url',
       'deepseek_web_search',

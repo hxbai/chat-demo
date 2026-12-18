@@ -317,8 +317,8 @@ export const toRequestMessages = (
   const messages: MessageParam[] = []
   let previousReminder: string | undefined
   const appendReminder = (reminder: string | undefined) => {
-    // 仅在当前分支首次出现或内容变化时插入快照；缺少快照的消息保持原有内容。
-    if (reminder && reminder !== previousReminder) {
+    // 按本次请求的模型判断。旧对话和续写前缀可能仍保存着 Flash 的快照。
+    if (model === 'deepseek-flash' && reminder && reminder !== previousReminder) {
       messages.push({ role: 'latest_reminder', content: reminder })
       previousReminder = reminder
     }

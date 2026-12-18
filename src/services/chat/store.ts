@@ -1067,6 +1067,7 @@ const waitForRetry = (attempt: number, signal: AbortSignal) =>
  */
 const streamReply = async (sessionId: string, initial: AssistantMessage, request: Request) => {
   const model = initial.model ?? MODEL
+  const isFlash = model === 'deepseek-flash'
   const controller = new AbortController()
   if (!getSession(sessionId)?.title) {
     titleRequests.add(controller)
@@ -1093,17 +1094,19 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
       try {
         const prepared = await prepareFiles(sessionId, request, controller.signal)
         preparing = false
-        // 附件就绪后获取本轮信息；续写沿用原回答快照，重新生成的快照独立保存。
-        const latestReminder = prepared.prefix
-          ? prepared.prefix.latestReminder
-          : createLatestReminder(useSettings.getState())
-        reply = { ...reply, latestReminder }
-        updateReply(sessionId, reply)
-        persist(sessionId)
+        // 只有 Flash 支持 latest_reminder。续写沿用原回答快照。
+        if (isFlash) {
+          const latestReminder = prepared.prefix
+            ? prepared.prefix.latestReminder
+            : createLatestReminder(useSettings.getState())
+          reply = { ...reply, latestReminder }
+          updateReply(sessionId, reply)
+          persist(sessionId)
+        }
         const messages = toRequestMessages(prepared.history, prepared.question, prepared.prefix, {
           model,
           thinking: initial.thinking,
-          latestReminder,
+          latestReminder: reply.latestReminder,
         })
         if (
           model === 'deepseek-v4-pro' &&
@@ -1126,11 +1129,9 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
             ...(initial.thinking
               ? { output_config: { effort: initial.reasoningEffort ?? 'high' } }
               : {}),
-            safety_check: SAFETY_CHECK,
+            safety_check: isFlash ? SAFETY_CHECK : undefined,
             tools: serverTools(model, initial.search ?? false),
-            ...(model === 'deepseek-flash' && titleRequests.has(controller)
-              ? { title: { enabled: true } }
-              : {}),
+            ...(isFlash && titleRequests.has(controller) ? { title: { enabled: true } } : {}),
           },
           controller.signal
         )
